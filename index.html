@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Colaboración: Juego estilo Pac‑Man (Móvil v3)</title>
+<style>
+  :root{ --blue:#0033A0; --gold:#FFC627; --bg:#0a0f22; --panel:#0e1738; --panel2:#0b1431; --text:#eef3ff; }
+  *{box-sizing:border-box; -webkit-tap-highlight-color: transparent;}
+  html,body{height:100%}
+  body{
+    margin:0; background:radial-gradient(1200px 600px at 50% -10%, #16265a, var(--bg));
+    font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; color:var(--text);
+    display:flex; flex-direction:column; align-items:center; gap:8px; touch-action:none;
+  }
+  header{width:100%; max-width:680px; display:flex; align-items:center; justify-content:space-between; padding:8px 12px}
+  header h1{margin:0; font-size: clamp(16px, 5vw, 22px)}
+  .brand{background:linear-gradient(90deg,var(--gold),#ffd14d); color:#08102d; padding:6px 10px; border-radius:999px; font-weight:700}
+  #hud{width:100%; max-width:680px; display:grid; grid-template-columns: 1fr 1fr; gap:6px; padding:0 12px}
+  .pill{background:var(--panel2); border:1px solid #2b3f88; border-radius:12px; padding:8px 10px; display:flex; gap:8px; align-items:center; font-size:14px; justify-content:space-between}
+  .btn{padding:8px 10px; border-radius:10px; border:1px solid #2d448a; background:#0e1740; color:#e8f0ff; font-weight:700; font-size:14px}
+  .btn.primary{background:linear-gradient(90deg,#2c56ff,#5a7bff); border-color:#2441c9}
+  #wrap{position:relative; width:100%; max-width:680px; aspect-ratio: 9/14; border-radius:16px; overflow:hidden; box-shadow:0 8px 22px #0009, inset 0 0 0 1px #1c2e66; background:#050914}
+  canvas{width:100%; height:100%; display:block; background:#050914}
+  #overlay{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:14px; z-index:3}
+  .card{width:min(96vw, 640px); background:#0f1739f2; border:1px solid #2a47a7; border-radius:14px; padding:14px; box-shadow:0 10px 30px #000c}
+  .card h2{margin:0 0 8px 0; font-size: clamp(18px, 6vw, 22px)}
+  .muted{opacity:.92; font-size:14px; margin:4px 0 10px}
+  .characters{display:grid; grid-template-columns: repeat(2, 1fr); gap:10px; margin:8px 0 12px}
+  .characters button{border:0; padding:10px; border-radius:12px; background:#0c1330; color:#dce6ff; border:1px solid #2b3f88; cursor:pointer; display:flex; gap:10px; align-items:center}
+  .characters button.active{outline:3px solid var(--gold)}
+  .avatar{width:42px; height:42px; border-radius:50%; border:3px solid #0008; box-shadow: inset 0 0 12px #0008}
+  .a-silvanna{background:linear-gradient(135deg,#ff9aa2,#ffb7b2)}
+  .a-sharon{background:linear-gradient(135deg,#b8e1ff,#a0c4ff)}
+  .a-byron{background:linear-gradient(135deg,#baf59c,#7bd389)}
+  .a-giancarlo{background:linear-gradient(135deg,#ffe084,#ffc94a)}
+  .actions{display:flex; gap:8px; flex-wrap:wrap; margin-top:4px; justify-content:flex-end}
+  .chips{display:flex; gap:6px; flex-wrap:wrap; margin-top:6px}
+  .chip{padding:4px 8px; border-radius:999px; border:1px dashed #5c7cff; font-size:12px}
+  /* Controles táctiles fuera del canvas para no tapar */
+  #touchBar{width:100%; max-width:680px; display:flex; justify-content:center; gap:14px; padding:6px 0 10px}
+  .pad{width:76px; height:76px; border-radius:14px; background:#0e1636d0; border:1px solid #2b3f88; display:flex; align-items:center; justify-content:center; font-size:28px; user-select:none; color:#e9f1ff}
+  .pad:active{transform: scale(0.98)}
+</style>
+</head>
+<body>
+  <header>
+    <h1>Juego de Colaboración <span class="brand">ADN del Líder</span></h1>
+    <div class="pill" aria-live="polite">Puntaje: <strong id="score">0</strong></div>
+  </header>
+
+  <div id="hud">
+    <div class="pill">Personaje: <strong id="who">—</strong></div>
+    <div class="pill">Vidas: <strong id="lives">3</strong></div>
+    <div class="pill">Colab‑modo: <strong id="power">—</strong></div>
+    <div class="pill">
+      <button id="pauseBtn" class="btn">Pausa</button>
+      <button id="learnBtn" class="btn primary">Repaso</button>
+    </div>
+  </div>
+
+  <div id="wrap">
+    <canvas id="game" aria-label="Lienzo del juego"></canvas>
+    <div id="overlay"></div>
+  </div>
+
+  <!-- Controles táctiles separados -->
+  <div id="touchBar" role="group" aria-label="Controles táctiles">
+    <button class="pad" data-dir="left" aria-label="Izquierda">◀</button>
+    <button class="pad" data-dir="up" aria-label="Arriba">▲</button>
+    <button class="pad" data-dir="down" aria-label="Abajo">▼</button>
+    <button class="pad" data-dir="right" aria-label="Derecha">▶</button>
+  </div>
+
+<script>
+// ====== Configuración ======
+const TILE=28, ROWS=25, COLS=18;
+const SPEED=2.2, GHOST_SPEED=1.8, POWER_MS=7000;
+
+const characters=[
+ {name:"Silvanna", color:"#ff7a8a", avatar:"a-silvanna"},
+ {name:"Sharon", color:"#77a9ff", avatar:"a-sharon"},
+ {name:"Byron", color:"#8ee088", avatar:"a-byron"},
+ {name:"Giancarlo", color:"#ffcf4d", avatar:"a-giancarlo"}
+];
+
+const lessons=[
+ {tip:"Pide ayuda a tiempo.", lesson:"Pedir ayuda temprano evita retrabajo y bloqueos.", q:"¿Cuál es la clave al pedir ayuda?",
+  options:["Esperar a último momento","Explicar problema y fecha","Pedir a cualquiera sin contexto"], ok:1, exp:"Ser claro con qué necesitas y para cuándo."},
+ {tip:"Define decisiones que el equipo puede tomar.", lesson:"Aclara qué decisiones puede tomar el equipo sin esperar tu aprobación.", q:"¿Qué gana el equipo?",
+  options:["Más espera","Más autonomía y velocidad","Menos aprendizaje"], ok:1, exp:"La autonomía acelera la respuesta y desarrollo."},
+ {tip:"Acordemos: qué, cuándo y quién.", lesson:"Los acuerdos claros incluyen entregable, tiempo y responsable.", q:"¿Qué falta en un acuerdo incompleto?",
+  options:["Responsable o tiempo","Saludos cordiales","Logo del área"], ok:0, exp:"Sin dueño o fecha, el acuerdo se diluye."},
+ {tip:"Cede en el ‘cómo’ si el objetivo es común.", lesson:"Cuando el objetivo es el mismo, se puede negociar el ‘cómo’.", q:"¿Qué cedes?",
+  options:["El objetivo final","El ‘cómo’ o método","La comunicación"], ok:1, exp:"Se mantiene el ‘para qué’; se adapta el ‘cómo’."},
+ {tip:"Conoce habilidades del equipo.", lesson:"Mapear habilidades permite pedir apoyo correcto en el momento correcto.", q:"¿Para qué sirve un mapa de habilidades?",
+  options:["Para competir","Para pedir apoyo adecuado","Para controlar a otros"], ok:1, exp:"Facilita pedir ayuda al perfil correcto."},
+];
+
+const anti=["Silos","Ego","Micromando","Sin acuerdos"];
+
+// Mapa vertical
+const MAP_BASE=[
+"##################",
+"#.....##....##...#",
+"#.###.##.##.##.#.#",
+"#o###.##.##.##.#o#",
+"#.###.##....##.#.#",
+"#................#",
+"###.######.######.",
+"###.##.... ....###",
+"#....##.####.##..#",
+"#.##.##.####.##.##",
+"#.##....-  -....##",
+"#.##.##.####.##.##",
+"#....##.####.##..#",
+"###.##.... ....###",
+"###.######.######.",
+"#................#",
+"#.###.##....##.#.#",
+"#o..#.##.##.##.#o#",
+"#.##....####....##",
+"#.######.  .######",
+"#........##......#",
+"###.###.####.###.#",
+"#......##....##..#",
+"#........o.......#",
+"##################"
+];
+
+// ====== Estado ======
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay');
+const who=document.getElementById('who'), livesEl=document.getElementById('lives'), powerEl=document.getElementById('power'), scoreEl=document.getElementById('score');
+const pauseBtn=document.getElementById('pauseBtn'), learnBtn=document.getElementById('learnBtn');
+
+const state={
+  started:false, paused:false, over:false, choice:null, grid:[], score:0, lives:3, power:false, powerUntil:0,
+  player:null, ghosts:[], dots:0, gotTips:[]
+};
+
+// Canvas tamaño exacto
+canvas.width = COLS*TILE; canvas.height = ROWS*TILE;
+
+// ====== Utilidades ======
+function cloneMap(){ return MAP_BASE.map(r=>r.slice()); }
+function center(r,c){return {x:c*TILE+TILE/2,y:r*TILE+TILE/2};}
+function tile(x,y){return {r:Math.floor(y/TILE), c:Math.floor(x/TILE)};}
+function isWall(r,c){return r<0||c<0||r>=state.grid.length||c>=state.grid[0].length||state.grid[r][c]==="#";}
+function isGate(r,c){return state.grid[r][c]==="-";}
+function isWalkable(r,c){return !isWall(r,c) && !isGate(r,c);}
+
+// busca una celda caminable cercana
+function nearestWalkable(rr,cc, maxRad=8){
+  for(let rad=0; rad<=maxRad; rad++){
+    for(let dr=-rad; dr<=rad; dr++){
+      for(let dc=-rad; dc<=rad; dc++){
+        const r=rr+dr, c=cc+dc;
+        if(isWalkable(r,c)){
+          // al menos 2 vecinos libres
+          const deg = [[1,0],[-1,0],[0,1],[0,-1]].reduce((acc,[dy,dx])=>acc+ (isWalkable(r+dy,c+dx)?1:0),0);
+          if(deg>=2) return {r,c};
+        }
+      }
+    }
+  }
+  return {r:rr, c:cc};
+}
+
+class Entity{
+  constructor(x,y,color){this.x=x; this.y=y; this.color=color; this.dir={x:0,y:0}; this.next={x:0,y:0}; this.r=TILE*0.45;}
+  setDir(dx,dy){ this.next={x:dx,y:dy}; }
+  stop(){ this.dir={x:0,y:0}; this.next={x:0,y:0}; }
+  step(speed){
+    const {r,c}=tile(this.x,this.y);
+    if(!isWall(r+this.next.y, c+this.next.x)) this.dir=this.next;
+    if(this.dir.x!==0 || this.dir.y!==0){
+      const nx=this.x + this.dir.x*speed, ny=this.y + this.dir.y*speed;
+      const {r:rr,c:cc}=tile(nx,ny);
+      if(!isWall(rr,cc)){ this.x=nx; this.y=ny; } else { this.stop(); }
+    }
+    if(this.y<0) this.y=(state.grid.length-1)*TILE-2;
+    if(this.y>state.grid.length*TILE) this.y=2;
+  }
+}
+
+// ====== Setup ======
+function resetPositions(){
+  // jugador
+  const start=center(state.grid.length-3, Math.floor(state.grid[0].length/2));
+  state.player=new Entity(start.x,start.y,state.choice.color);
+
+  // fantasmas: 4 posiciones caminables alrededor del centro
+  const midR=Math.floor(state.grid.length/2), midC=Math.floor(state.grid[0].length/2);
+  const targets=[ [midR,midC-3],[midR,midC+3],[midR-3,midC],[midR+3,midC] ]
+    .map(([r,c])=>nearestWalkable(r,c));
+  const colors=["#ff6b6b","#ffd166","#06d6a0","#4dabf7"];
+  state.ghosts = targets.map((pos,i)=>{
+    const p=center(pos.r,pos.c);
+    const g={name:anti[i%anti.length], ent:new Entity(p.x,p.y, colors[i%colors.length])};
+    // dirección inicial aleatoria
+    const d=[{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}][Math.floor(Math.random()*4)];
+    g.ent.setDir(d.x,d.y);
+    return g;
+  });
+}
+
+function setupGame(){
+  state.grid=cloneMap();
+  state.dots=0; state.grid.forEach(row=>{for(const ch of row) if(ch===".") state.dots++;});
+  state.score=0; state.lives=3; state.power=false; state.powerUntil=0; state.gotTips=[];
+  who.textContent=state.choice.name; livesEl.textContent=state.lives; scoreEl.textContent=state.score; powerEl.textContent="—";
+  resetPositions();
+}
+
+function loseLife(){
+  state.lives--; livesEl.textContent=state.lives;
+  if(state.lives<=0){ return gameOver(); }
+  resetPositions(); state.power=false; powerEl.textContent="—";
+}
+
+function win(){ state.started=false; showOverlay(winCard()); }
+function gameOver(){ state.started=false; state.over=true; showOverlay(gameOverCard()); }
+function powerOn(){ state.power=true; state.powerUntil=performance.now()+POWER_MS; powerEl.textContent="Activo"; }
+function powerTick(ts){ if(state.power && ts>state.powerUntil){ state.power=false; powerEl.textContent="—"; } }
+
+// ====== Dibujo ======
+function drawGrid(){
+  for(let r=0;r<state.grid.length;r++){
+    for(let c=0;c<state.grid[0].length;c++){
+      const x=c*TILE, y=r*TILE; const ch=state.grid[r][c];
+      if(ch==="#"){
+        ctx.fillStyle="#0d173a"; ctx.fillRect(x,y,TILE,TILE);
+        ctx.strokeStyle="#2d4a9e"; ctx.strokeRect(x+1,y+1,TILE-2,TILE-2);
+      }else{
+        ctx.fillStyle="#050914"; ctx.fillRect(x,y,TILE,TILE);
+        if(ch==="."){ctx.fillStyle="#ffdca8"; ctx.beginPath(); ctx.arc(x+TILE/2,y+TILE/2,3,0,6.28); ctx.fill();}
+        if(ch==="o"){ctx.fillStyle="#ffc94a"; ctx.beginPath(); ctx.arc(x+TILE/2,y+TILE/2,6,0,6.28); ctx.fill();}
+        if(ch==="-" ){ctx.fillStyle="#22408a"; ctx.fillRect(x,y+TILE/2-2,TILE,4);}
+      }
+    }
+  }
+}
+function drawEntity(e, eyes=false){
+  ctx.beginPath(); ctx.fillStyle=e.color; ctx.arc(e.x,e.y,e.r*0.9,0,6.28); ctx.fill();
+  if(eyes){
+    ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(e.x-6,e.y-4,5,0,6.28); ctx.fill();
+    ctx.beginPath(); ctx.arc(e.x+6,e.y-4,5,0,6.28); ctx.fill();
+    ctx.fillStyle="#000"; ctx.beginPath(); ctx.arc(e.x-6, e.y-4, 2,0,6.28); ctx.fill();
+    ctx.beginPath(); ctx.arc(e.x+6, e.y-4, 2,0,6.28); ctx.fill();
+  }
+}
+function collide(a,b){ return Math.hypot(a.x-b.x, a.y-b.y) < TILE*0.8; }
+
+// ====== IA simple ======
+function moveGhost(g){
+  const dirs=[{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}];
+  const flee=state.power;
+  const {r,c}=tile(g.ent.x, g.ent.y);
+  let best=null, bestVal=flee?-1e9:1e9;
+  for(const d of dirs){
+    const nr=r+d.y, nc=c+d.x;
+    if(isWall(nr,nc)||isGate(nr,nc)) continue;
+    const pos=center(nr,nc);
+    const dx=state.player.x-pos.x, dy=state.player.y-pos.y;
+    const dist=dx*dx+dy*dy;
+    if( (!flee && dist<bestVal) || (flee && dist>bestVal) ){bestVal=dist; best=d;}
+  }
+  if(best) g.ent.setDir(best.x, best.y);
+  g.ent.step(GHOST_SPEED*(state.power?0.9:1));
+}
+
+// ====== Controles (hold-to-move) ======
+window.addEventListener('keydown', e=>{
+  if(!state.player) return;
+  const k=e.key.toLowerCase();
+  if(k==='arrowleft'||k==='a') state.player.setDir(-1,0);
+  if(k==='arrowright'||k==='d') state.player.setDir(1,0);
+  if(k==='arrowup'||k==='w') state.player.setDir(0,-1);
+  if(k==='arrowdown'||k==='s') state.player.setDir(0,1);
+});
+window.addEventListener('keyup', e=>{
+  if(!state.player) return;
+  const k=e.key.toLowerCase();
+  if(['arrowleft','a','arrowright','d','arrowup','w','arrowdown','s'].includes(k)) state.player.stop();
+});
+
+function setHold(dir){
+  if(!state.player) return;
+  if(!dir){ state.player.stop(); return; }
+  if(dir==='left') state.player.setDir(-1,0);
+  if(dir==='right') state.player.setDir(1,0);
+  if(dir==='up') state.player.setDir(0,-1);
+  if(dir==='down') state.player.setDir(0,1);
+}
+['left','right','up','down'].forEach(d=>{
+  const btn = document.querySelector(`#touchBar .pad[data-dir="${d}"]`);
+  const start = ()=> setHold(d);
+  const end = ()=> setHold(null);
+  btn.addEventListener('pointerdown', start);
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointerleave', end);
+  btn.addEventListener('pointercancel', end);
+});
+
+// ====== Lecciones y quiz ======
+function showLessonQuiz(lessonObj){
+  state.paused=true;
+  const idx = lessons.indexOf(lessonObj);
+  const opts = lessonObj.options.map((o,i)=>`<label><input type="radio" name="q${idx}" value="${i}"> ${o}</label>`).join('<br>');
+  const html = `<div class="card">
+    <h2>Tip: ${lessonObj.tip}</h2>
+    <p class="muted">${lessonObj.lesson}</p>
+    <p><strong>${lessonObj.q}</strong></p>
+    <form id="quiz">${opts}</form>
+    <div class="actions">
+      <button class="btn" id="skip">Saltar</button>
+      <button class="btn primary" id="answer">Responder</button>
+    </div>
+  </div>`;
+  showOverlay(html);
+  document.getElementById('skip').onclick=()=>{ hideOverlay(); state.paused=false; };
+  document.getElementById('answer').onclick=()=>{
+    const sel = overlay.querySelector(`input[name="q${idx}"]:checked`);
+    if(!sel) return;
+    const val = parseInt(sel.value,10);
+    hideOverlay();
+    state.paused=false;
+    if(val===lessonObj.ok){
+      state.score += 150; scoreEl.textContent=state.score;
+      if(state.power) state.powerUntil += 3000;
+      showOverlay(`<div class="card"><h2>¡Correcto!</h2><p class="muted">${lessonObj.exp}</p><div class="actions"><button class="btn primary" id="ok">Seguir</button></div></div>`);
+    }else{
+      showOverlay(`<div class="card"><h2>Casi…</h2><p class="muted">${lessonObj.exp}</p><div class="actions"><button class="btn primary" id="ok">Entendido</button></div></div>`);
+    }
+    overlay.querySelector('#ok').onclick=()=>hideOverlay();
+  };
+}
+
+// ====== Overlay ======
+function showOverlay(html){ overlay.innerHTML=html; overlay.style.display='flex'; }
+function hideOverlay(){ overlay.innerHTML=''; overlay.style.display='none'; }
+
+function menuCard(){
+  const btns=characters.map((ch,i)=>`
+    <button class="char" data-idx="${i}">
+      <span class="avatar ${ch.avatar}"></span>
+      <div><strong>${ch.name}</strong><br><small>Seleccionar</small></div>
+    </button>`).join('');
+  return `<div class="card">
+    <h2>Elige tu personaje</h2>
+    <p class="muted">Come puntos, recoge <b>tips dorados</b> para activar <b>Colab‑modo</b> y responder mini‑quizzes.</p>
+    <div class="characters">${btns}</div>
+    <p id="sel" class="muted">Seleccionado: <b>${state.choice?state.choice.name:"(ninguno)"}</b></p>
+    <div class="actions">
+      <button class="btn primary" id="startBtn">Iniciar</button>
+      <button class="btn" id="howBtn">¿Cómo se juega?</button>
+    </div>
+  </div>`;
+}
+function howCard(){
+  return `<div class="card">
+    <h2>¿Cómo se juega?</h2>
+    <ul class="muted">
+      <li><b>Mover:</b> flechas/WASD o mantener pulsados los botones. Al soltar, te detienes.</li>
+      <li>Los puntos suman 10. Las <b>píldoras doradas</b> dan tip, abren un mini‑quiz y activan <b>Colab‑modo</b>.</li>
+      <li>Con Colab‑modo puedes tocar anti‑patrones para +100 puntos.</li>
+      <li>Si te tocan sin Colab‑modo, pierdes una vida (3 en total).</li>
+      <li>Ganas al juntar varios tips o limpiar el tablero.</li>
+    </ul>
+    <div class="actions"><button class="btn primary" id="backBtn">Volver</button></div>
+  </div>`;
+}
+function learnCard(){
+  const list = lessons.map(l=>`<li><b>${l.tip}</b> — ${l.lesson}</li>`).join('');
+  return `<div class="card">
+    <h2>Guía rápida de colaboración</h2>
+    <ol class="muted" style="margin-left:14px">${list}</ol>
+    <div class="actions"><button class="btn primary" id="closeLearn">Cerrar</button></div>
+  </div>`;
+}
+function winCard(){
+  const chips = state.gotTips.map(t=>`<span class="chip">✔ ${t}</span>`).join('');
+  return `<div class="card">
+    <h2>¡Nivel superado!</h2>
+    <p class="muted">Lo que te llevas hoy:</p>
+    <div class="chips">${chips}</div>
+    <p class="muted">Reto 48h: pide ayuda a alguien, delega una decisión y acuerda un tiempo con otra área.</p>
+    <div class="actions"><button class="btn primary" id="againBtn">Jugar otra vez</button></div>
+  </div>`;
+}
+function gameOverCard(){
+  return `<div class="card">
+    <h2>Juego terminado</h2>
+    <p class="muted">Inténtalo de nuevo. La colaboración se aprende practicando.</p>
+    <div class="actions"><button class="btn primary" id="againBtn">Reintentar</button></div>
+  </div>`;
+}
+
+function mountMenu(){
+  showOverlay(menuCard());
+  overlay.querySelectorAll('.char').forEach(btn=>{
+    btn.addEventListener('click',()=>{
+      overlay.querySelectorAll('.char').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      const idx=+btn.getAttribute('data-idx');
+      state.choice=characters[idx];
+      document.getElementById('sel').innerHTML = 'Seleccionado: <b>'+state.choice.name+'</b>';
+    }, {passive:true});
+  });
+  overlay.querySelector('#startBtn').addEventListener('click',()=>{
+    if(!state.choice) state.choice=characters[0];
+    setupGame(); hideOverlay(); state.started=true; state.paused=false; requestAnimationFrame(loop);
+  }, {passive:true});
+  overlay.querySelector('#howBtn').addEventListener('click',()=>{
+    showOverlay(howCard());
+    overlay.querySelector('#backBtn').addEventListener('click', mountMenu, {passive:true});
+  }, {passive:true});
+}
+overlay.addEventListener('click',(e)=>{ if(e.target && e.target.id==='againBtn') mountMenu(); });
+
+// Botones HUD
+pauseBtn.addEventListener('click', ()=>{
+  if(!state.started) return;
+  state.paused = !state.paused;
+  if(state.paused) showOverlay(`<div class="card"><h2>Pausa</h2><p class="muted">Respira. ¿A quién pedirías ayuda ahora?</p><div class="actions"><button class="btn primary" id="resume">Reanudar</button></div></div>`);
+  else hideOverlay();
+  const r = overlay.querySelector('#resume'); if(r) r.onclick=()=>{ state.paused=false; hideOverlay(); };
+});
+learnBtn.addEventListener('click', ()=>{
+  showOverlay(learnCard());
+  overlay.querySelector('#closeLearn').onclick=()=>hideOverlay();
+});
+
+// ====== Bucle ======
+function pickLesson(){ return lessons[Math.floor(Math.random()*lessons.length)]; }
+function addTip(t){ if(!state.gotTips.includes(t)) state.gotTips.push(t); }
+
+function respawnGhost(g){
+  const midR=Math.floor(state.grid.length/2), midC=Math.floor(state.grid[0].length/2);
+  const pos = nearestWalkable(midR, midC);
+  const p = center(pos.r, pos.c);
+  g.ent.x=p.x; g.ent.y=p.y; g.ent.dir={x:0,y:0};
+  const d=[{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}][Math.floor(Math.random()*4)];
+  g.ent.setDir(d.x,d.y);
+}
+
+let last=0;
+function loop(ts){
+  if(!state.started) return;
+  if(state.paused){ requestAnimationFrame(loop); return; }
+  powerTick(ts);
+
+  // mover jugador
+  state.player.step(SPEED);
+
+  // comer
+  const {r,c}=tile(state.player.x,state.player.y);
+  const ch=state.grid[r][c];
+  if(ch==="."){
+    state.grid[r]=state.grid[r].substring(0,c)+' '+state.grid[r].substring(c+1);
+    state.score+=10; state.dots--; scoreEl.textContent=state.score;
+  }else if(ch==="o"){
+    state.grid[r]=state.grid[r].substring(0,c)+' '+state.grid[r].substring(c+1);
+    state.score+=50; scoreEl.textContent=state.score;
+    const L = pickLesson(); addTip(L.tip); powerOn(); showLessonQuiz(L);
+  }
+
+  // fantasmas
+  for(const g of state.ghosts){
+    moveGhost(g);
+    if(collide(g.ent, state.player)){
+      if(state.power){
+        state.score+=100; scoreEl.textContent=state.score;
+        respawnGhost(g);
+      }else{
+        loseLife();
+      }
+    }
+  }
+
+  if(state.dots<=0 || state.gotTips.length>=5) return win();
+
+  // dibujar
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawGrid();
+  drawEntity(state.player,false);
+  for(const g of state.ghosts){
+    const old=g.ent.color; if(state.power) g.ent.color="#7dd3fc";
+    drawEntity(g.ent,true); g.ent.color=old;
+  }
+  requestAnimationFrame(loop);
+}
+
+// Inicio
+mountMenu();
+</script>
+</body>
+</html>
